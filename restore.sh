@@ -100,7 +100,7 @@ defaults write NSGlobalDomain NSAutomaticPeriodSubstitutionEnabled -bool false
 defaults write NSGlobalDomain ApplePressAndHoldEnabled -bool false
 
 # Set a blazingly fast keyboard repeat rate
-defaults write NSGlobalDomain KeyRepeat -int 1
+defaults write NSGlobalDomain KeyRepeat -int 2
 defaults write NSGlobalDomain InitialKeyRepeat -int 10
 
 # Warning: This will disable the "Emoji & Symbols" picker and system-wide spellcheck. If you want a raw, "dumb" keyboard, add these:
@@ -112,6 +112,48 @@ defaults write NSGlobalDomain InitialKeyRepeat -int 10
 # launchctl disable user/$(id -u)/com.apple.TextInputMenuAgent
 # launchctl disable user/$(id -u)/com.apple.TextInputSwitcher
 
+# Disable Remote Management/Apple Feedback (the "Submit to Apple" prompts)
+defaults write com.apple.appleseed.FeedbackAssistant "Autogather" -bool false
+
+# Disable Crash Reporter notifications
+defaults write com.apple.CrashReporter DialogType -string "none"
+
+# Disable 'Application Downloaded from Internet' quarantine warning 
+# WARNING: This reduces security but stops the "Are you sure?" popups.
+# defaults write com.apple.LaunchServices LSQuarantine -bool false
+
+# Disable Screen Time (removes the tracking daemon)
+sudo launchctl disable system/com.apple.screentime
+launchctl disable user/$(id -u)/com.apple.screentime
+
+# Disable Game Center daemons
+launchctl disable user/$(id -u)/com.apple.gamed
+
+# Disable Safari 'Distilling' and 'Highlights' (AI summarization)
+defaults write com.apple.Safari WebKitPreferences.highlightsEnabled -bool false
+defaults write com.apple.Safari ShowHighlightsInOverview -bool false
+
+# Disable 'Preload Top Hit' (stops Safari from loading things before you click them)
+defaults write com.apple.Safari PreloadTopHit -bool false
+
+# Show the ~/Library folder (stop hiding system files)
+chflags nohidden ~/Library
+
+# Disable the delay when hovering over the 'Green' zoom button (Window Snapping)
+defaults write com.apple.WindowManager EnableStandardClickToShowDesktop -bool false
+
+# Disable the "Are you sure you want to change this extension?" warning
+defaults write com.apple.finder FXEnableExtensionChangeWarning -bool false
+
+# Avoid creating .DS_Store files on network or USB volumes
+defaults write com.apple.desktopservices DSDontWriteNetworkStores -bool true
+defaults write com.apple.desktopservices DSDontWriteUSBStores -bool true
+
+# Kill the 'Writing Tools' daemon (the floating AI text editor)
+launchctl disable gui/$(id -u)/com.apple.WritingToolsDelegateService
+
+# Kill the 'Visual Intelligence' daemon (the thing that looks at your screen)
+launchctl disable gui/$(id -u)/com.apple.visualintelligenced
 
 echo "--- RESTARTING THE CORE ---"
 # This will make your screen flash black for a second—that's normal.
