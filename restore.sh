@@ -1,209 +1,317 @@
 #!/bin/bash
+#
+# restore.sh — "Tahoe Zero" Maximally Aggressive Cleanup for macOS 16 (Tahoe)
+#
+# VERY IMPORTANT:
+# - This script is intentionally destructive. It disables MANY macOS features,
+#   background daemons, analytics, indexing, and continuity services.
+# - Expect: iCloud/Desktop & Documents sync broken, Spotlight search degraded,
+#   App Store/iCloud/Push/Continuity features partially or fully disabled.
+# - Run this ONLY if you understand the consequences. No dry-run mode here by user request.
+#
+# Usage:
+#   sudo ./restore.sh
+#
+set -euo pipefail
 
-echo "--- PHASE 1: Kill All Animations (Zero Delay Mode) ---"
-# 1. Disable opening/closing window animations
-defaults write NSGlobalDomain NSAutomaticWindowAnimationsEnabled -bool false
-# 2. Disable window resizing animations (makes it instant)
-defaults write NSGlobalDomain NSWindowResizeTime -float 0.001
-# 3. Disable Mission Control / Expose animations
-defaults write com.apple.dock expose-animation-duration -float 0
-# 4. Disable Launchpad animations
-defaults write com.apple.dock springboard-show-duration -int 0
-defaults write com.apple.dock springboard-hide-duration -int 0
-# 5. Disable the 'Genie' and 'Scale' dock effects
-defaults write com.apple.dock mineffect -string "scale"
-# 6. Disable the bouncing dock icons (no more jumping crap)
-defaults write com.apple.dock no-bouncing -bool TRUE
+# --- PRE-FLIGHT & SUDO ---
+# Ensure we have an active sudo session and keep it alive while the script runs.
+if [[ $EUID -ne 0 ]]; then
+  echo "This script requires sudo for many operations. You will be prompted."
+fi
+sudo -v
+( while true; do sudo -n true; sleep 60; kill -0 "$$" || exit; done ) 2>/dev/null &
+KEEPALIVE_PID=$!
+trap 'kill ${KEEPALIVE_PID} 2>/dev/null || true; echo; echo "DONE. Recommended: reboot to ensure disabled services do not respawn."' EXIT
 
-echo "--- PHASE 2: Nuke the Tahoe 'Glitter' & UI Gunk ---"
-# 7. Disable 'Solarium' (Tahoe's heavy blurring and high-contrast engine)
-defaults write -g com.apple.SwiftUI.DisableSolarium -bool YES
-# 8. Disable Wallpaper Tinting (stops windows from taking on background colors)
-defaults write -g AppleReduceDesktopTinting -bool YES
-# 9. Kill Stage Manager completely
-defaults write com.apple.WindowManager AppWindowGroupingBehavior -int 0
-defaults write com.apple.shell.stage-manager.enabled -bool false
-# 10. Kill Desktop Widgets
-defaults write com.apple.widgets.allow-widgets -bool false
+UID_VAR=$(id -u)
+BACKUP_DIR="$HOME/.config/tahoe-backups"
+mkdir -p "$BACKUP_DIR"
+chmod 700 "$BACKUP_DIR"
 
-echo "--- PHASE 3: Kill Background 'Intelligent' Services ---"
-# 11. Disable Siri and her listeners
-launchctl disable user/$(id -u)/com.apple.Siri.agent
-defaults write com.apple.Siri SiriHelpEnabled -bool false
-# 12. Disable Predictive Text (the floating gray ghost text)
-defaults write -g NSAutomaticInlinePredictionEnabled -bool false
-# 13. Stop macOS from rearranging your Spaces (keeps them where YOU put them)
-defaults write com.apple.dock mru-spaces -bool false
+# Minimal backups (hosts + domain exports) — useful even if you don't care about rollback
+HOSTS_BACKUP="$BACKUP_DIR/hosts-$(date +%s).bak"
+sudo cp /etc/hosts "$HOSTS_BACKUP" || true
+chmod 600 "$HOSTS_BACKUP" || true
+echo "Hosts backed up to: $HOSTS_BACKUP"
 
-echo "--- PHASE 4: Fix Screenshot Logic & Latency ---"
-# 14. Stop the 3-press lag by disabling the 'Screenshot Options' delay
-defaults write com.apple.screencapture show-thumbnail -bool false
+# Export a set of preference domains we will touch (best-effort)
+export_domain() {
+  domain="$1"
+  out="$BACKUP_DIR/${domain//./_}_$(date +%s).plist"
+  defaults export "$domain" "$out" 2>/dev/null || true
+}
+for d in NSGlobalDomain com.apple.dock com.apple.screencapture com.apple.Safari com.apple.finder com.apple.systempreferences com.apple.appleseed.FeedbackAssistant com.apple.WindowManager; do
+  export_domain "$d"
+done
 
-# 15. Force screenshots to go straight to a folder without 'processing' time
-mkdir -p ~/Desktop/Screenshots
-defaults write com.apple.screencapture location -string "~/Desktop/Screenshots"
+# Helper wrappers
+run() { # run a command, echo it first
+  echo "+ $*"
+  eval "$@"
+}
 
-echo "--- PHASE 5: Disabling the 'Intelligence' Bloat (New for 2026) ---"
-# Kill the Apple Intelligence 'generative' daemons that index your data in background
-launchctl disable gui/$(id -u)/com.apple.generativeexperiencesd
-launchctl disable gui/$(id -u)/com.apple.intelligenceplatformd
-launchctl disable gui/$(id -u)/com.apple.intelligencecontextd
+run_sudo() { # run with sudo in a subshell
+  echo "+ sudo $*"
+  sudo bash -c "$*"
+}
 
-echo "--- PHASE 6: Nuking Handoff & Universal Control (The Network Lag) ---"
-# Disable Handoff and Universal Clipboard (huge source of clipboard delays)
-defaults write ~/Library/Preferences/com.apple.coreservices.useractivityd.plist ClipboardSharingEnabled -bool false
-defaults write ~/Library/Preferences/com.apple.coreservices.useractivityd.plist SyncUserActivity -bool false
+# ---------------------------------------------------------------------------
+# SECTION: UI & ANIMATIONS — make macOS feel instant and remove visual "glitter"
+# ---------------------------------------------------------------------------
+echo
+echo "=== UI & Animations ==="
 
-# Disable Universal Control 'Magic Edges' (stops the cursor from sticking to screen edges)
-defaults write com.apple.universalcontrol Disable -bool true
+run "defaults write NSGlobalDomain NSAutomaticWindowAnimationsEnabled -bool false"
+run "defaults write NSGlobalDomain NSWindowResizeTime -float 0.001"
+run "defaults write com.apple.dock expose-animation-duration -float 0"
+run "defaults write com.apple.dock springboard-show-duration -int 0"
+run "defaults write com.apple.dock springboard-hide-duration -int 0"
+run "defaults write com.apple.dock mineffect -string 'scale'"
+run "defaults write com.apple.dock no-bouncing -bool true"
+run "defaults write com.apple.dock autohide-delay -float 0"
+run "defaults write com.apple.dock autohide-time-modifier -float 0"
+run "defaults write com.apple.dock show-recents -bool false"
+run "defaults write com.apple.controlcenter NSWindowShowSnapBack -bool false"
+run "defaults write -g NSWindowSnapDelay -float 0"
+run "defaults write com.apple.UniversalAccess reduceTransparency -bool true"
 
-echo "--- PHASE 7: Disabling Spotlight Indexing (The CPU Hog) ---"
-echo "(you have to uncomment this feature if you really want this)"
+# ---------------------------------------------------------------------------
+# SECTION: Window Manager, Stage Manager, Widgets
+# ---------------------------------------------------------------------------
+echo
+echo "=== Window Manager / Stage Manager / Widgets ==="
 
-# Stop the background indexing (mds/mdutil) entirely
-# sudo mdutil -a -i off
+run "defaults write com.apple.WindowManager AppWindowGroupingBehavior -int 0"
+run "defaults write com.apple.shell.stage-manager.enabled -bool false"
+run "defaults write com.apple.widgets.allow-widgets -bool false"
+run "defaults write com.apple.WindowManager StandardHideWidgets -bool true"
+run "defaults write com.apple.WindowManager EnableStandardClickToShowDesktop -bool false"
 
-# Hide the Spotlight icon from the menu bar to reclaim space
-# defaults write com.apple.Spotlight "NSStatusItem Visible Item-0" -bool false
+# ---------------------------------------------------------------------------
+# SECTION: Keyboard & Text Input — fix double-characters and disable "helpful" features
+# ---------------------------------------------------------------------------
+echo
+echo "=== Keyboard & Text Input ==="
 
-echo "--- PHASE 8: Killing Update Nags & Notifications ---"
-# Disable the 'Updates Available' popup and background downloads
-sudo defaults write /Library/Preferences/com.apple.SoftwareUpdate AutomaticCheckEnabled -bool false
-sudo defaults write /Library/Preferences/com.apple.SoftwareUpdate AutomaticDownload -bool false
-sudo defaults write /Library/Preferences/com.apple.SoftwareUpdate CriticalUpdateInstall -bool false
-# Remove the 'Attention' badge from System Settings
-defaults write com.apple.systempreferences AttentionPrefBundleIDs 0
+# Conservative values to avoid double-typing issues on some hardware
+run "defaults write NSGlobalDomain InitialKeyRepeat -int 15"
+run "defaults write NSGlobalDomain KeyRepeat -int 2"
+run "defaults write NSGlobalDomain ApplePressAndHoldEnabled -bool false"
+run "defaults write NSGlobalDomain NSAutomaticSpellingCorrectionEnabled -bool false"
+run "defaults write NSGlobalDomain NSAutomaticQuoteSubstitutionEnabled -bool false"
+run "defaults write NSGlobalDomain NSAutomaticDashSubstitutionEnabled -bool false"
+run "defaults write NSGlobalDomain NSAutomaticCapitalizationEnabled -bool false"
+run "defaults write NSGlobalDomain NSAutomaticPeriodSubstitutionEnabled -bool false"
 
-echo "--- PHASE 9: Deep UI Cleaning ---"
-# Remove the 'Recent Applications' from the Dock
-defaults write com.apple.dock show-recents -bool false
-# Disable the 'Shake mouse pointer to locate' (annoying when coding)
-defaults write NSGlobalDomain NSTextPlacementSmartQuotesEnabled -bool false
-defaults write CGDisableCursorLocationMagnification -bool YES
+# ---------------------------------------------------------------------------
+# SECTION: Screenshots & Latency
+# ---------------------------------------------------------------------------
+echo
+echo "=== Screenshots & Latency ==="
 
-echo "--- PHASE 10: Nuking Keyboard 'Intelligence' & Autocorrect ---"
+run "defaults write com.apple.screencapture show-thumbnail -bool false"
+run "mkdir -p \"$HOME/Desktop/Screenshots\""
+run "defaults write com.apple.screencapture location -string \"$HOME/Desktop/Screenshots\""
 
-# Disable auto-correct (The "Fixed it for you" annoyance)
-defaults write NSGlobalDomain NSAutomaticSpellingCorrectionEnabled -bool false
+# ---------------------------------------------------------------------------
+# SECTION: Siri, Predictive Text, and Apple Intelligence daemons
+# ---------------------------------------------------------------------------
+echo
+echo "=== Siri & Apple Intelligence daemons ==="
 
-# Disable smart quotes and smart dashes (the bane of programmers)
-defaults write NSGlobalDomain NSAutomaticQuoteSubstitutionEnabled -bool false
-defaults write NSGlobalDomain NSAutomaticDashSubstitutionEnabled -bool false
+# Disable Siri help/agent (best-effort)
+run_sudo "launchctl disable user/$UID_VAR/com.apple.Siri.agent || true"
+run "defaults write com.apple.Siri SiriHelpEnabled -bool false"
 
-# Disable automatic capitalization
-defaults write NSGlobalDomain NSAutomaticCapitalizationEnabled -bool false
+# Disable inline predictive text
+run "defaults write -g NSAutomaticInlinePredictionEnabled -bool false"
 
-# Disable the "double space for period" shortcut
-defaults write NSGlobalDomain NSAutomaticPeriodSubstitutionEnabled -bool false
+# Prevent macOS from auto-reordering Spaces
+run "defaults write com.apple.dock mru-spaces -bool false"
 
-# Disable the "Press and Hold" for accents (enables key repeat for gaming/coding)
-defaults write NSGlobalDomain ApplePressAndHoldEnabled -bool false
+# Aggressively disable known intelligence/gen AI daemons (2026 Tahoe labels)
+labels_gui=(com.apple.generativeexperiencesd com.apple.intelligenceplatformd com.apple.intelligencecontextd com.apple.WritingToolsDelegateService com.apple.visualintelligenced)
+for label in "${labels_gui[@]}"; do
+  echo "Attempting to disable gui/$UID_VAR/$label (best-effort)"
+  run_sudo "launchctl disable gui/$UID_VAR/$label || true"
+  run_sudo "launchctl bootout gui/$UID_VAR/$label 2>/dev/null || true"
+done
 
-# Set a blazingly fast keyboard repeat rate
-defaults write NSGlobalDomain KeyRepeat -int 2
-defaults write NSGlobalDomain InitialKeyRepeat -int 10
+# Also try to disable system/user agents that often back these features
+run_sudo "launchctl disable user/$UID_VAR/com.apple.Siri.agent || true"
+run_sudo "launchctl bootout user/$UID_VAR/com.apple.Siri.agent 2>/dev/null || true"
 
-# Warning: This will disable the "Emoji & Symbols" picker and system-wide spellcheck. If you want a raw, "dumb" keyboard, add these:
+# ---------------------------------------------------------------------------
+# SECTION: Telemetry, Feedback, Crash Reporter, Screen Time, Game Center, etc.
+# ---------------------------------------------------------------------------
+echo
+echo "=== Telemetry / Feedback / Crash Reporter / Screen Time ==="
 
-# Disable the Spelling/Typo daemon
-# launchctl disable user/$(id -u)/com.apple.AppleSpell
+run "defaults write com.apple.appleseed.FeedbackAssistant Autogather -bool false"
+run "defaults write com.apple.CrashReporter DialogType -string 'none'"
 
-# Disable the Text Input Menu agent (stops the floating input switchers)
-# launchctl disable user/$(id -u)/com.apple.TextInputMenuAgent
-# launchctl disable user/$(id -u)/com.apple.TextInputSwitcher
+# Screen Time (system and user)
+run_sudo "launchctl disable system/com.apple.screentime || true"
+run "launchctl disable user/$UID_VAR/com.apple.screentime || true"
 
-echo "--- PHASE 11: Even more things ---"
+# Game Center
+run "launchctl disable user/$UID_VAR/com.apple.gamed || true"
 
-# Disable Remote Management/Apple Feedback (the "Submit to Apple" prompts)
-defaults write com.apple.appleseed.FeedbackAssistant "Autogather" -bool false
+# Attempt to disable common telemetry/analysis daemons (best-effort, labels vary by macOS version)
+telemetry_labels=(com.apple.photoanalysisd com.apple.mediaanalysisd com.apple.sociallayerd com.apple.triald com.apple.tipsd com.apple.analyticsd com.apple.coreduetd com.apple.suggestd com.apple.corespotlightd)
+for t in "${telemetry_labels[@]}"; do
+  echo "Disabling telemetry/analysis: $t (best-effort)"
+  run_sudo "launchctl disable gui/$UID_VAR/$t || true"
+  run_sudo "launchctl bootout gui/$UID_VAR/$t 2>/dev/null || true"
+  run "launchctl disable user/$UID_VAR/$t || true"
+  run "launchctl bootout user/$UID_VAR/$t 2>/dev/null || true"
+done
 
-# Disable Crash Reporter notifications
-defaults write com.apple.CrashReporter DialogType -string "none"
+# ---------------------------------------------------------------------------
+# SECTION: Spotlight (indexing) — AGGRESSIVE: completely stops indexing
+# ---------------------------------------------------------------------------
+echo
+echo "=== Spotlight indexing (AGGRESSIVE: DISABLE) ==="
+# WARNING: Disabling Spotlight breaks Cmd+Space app search and many conveniences.
+# Uncomment the next line only if you want to fully disable Spotlight indexing.
+# run_sudo "mdutil -a -i off"
+# If you choose to disable the menu icon:
+# run "defaults write com.apple.Spotlight 'NSStatusItem Visible Item-0' -bool false"
 
-# Disable 'Application Downloaded from Internet' quarantine warning 
-# WARNING: This reduces security but stops the "Are you sure?" popups.
-# defaults write com.apple.LaunchServices LSQuarantine -bool false
+# ---------------------------------------------------------------------------
+# SECTION: Software Update & Notification Nags
+# ---------------------------------------------------------------------------
+echo
+echo "=== Software Update & Notification Nags ==="
+run_sudo "defaults write /Library/Preferences/com.apple.SoftwareUpdate AutomaticCheckEnabled -bool false || true"
+run_sudo "defaults write /Library/Preferences/com.apple.SoftwareUpdate AutomaticDownload -bool false || true"
+run_sudo "defaults write /Library/Preferences/com.apple.SoftwareUpdate CriticalUpdateInstall -bool false || true"
+run "defaults write com.apple.systempreferences AttentionPrefBundleIDs -array"
 
-# Disable Screen Time (removes the tracking daemon)
-sudo launchctl disable system/com.apple.screentime
-launchctl disable user/$(id -u)/com.apple.screentime
+# ---------------------------------------------------------------------------
+# SECTION: Finder & Filesystem tweaks
+# ---------------------------------------------------------------------------
+echo
+echo "=== Finder & Filesystem tweaks ==="
+run "chflags nohidden ~/Library"  # reveal user's Library
+run "defaults write com.apple.finder FXEnableExtensionChangeWarning -bool false"
+run "defaults write com.apple.desktopservices DSDontWriteNetworkStores -bool true"
+run "defaults write com.apple.desktopservices DSDontWriteUSBStores -bool true"
+run "defaults write NSGlobalDomain AppleShowAllExtensions -bool true"
 
-# Disable Game Center daemons
-launchctl disable user/$(id -u)/com.apple.gamed
+# ---------------------------------------------------------------------------
+# SECTION: Safari & WebKit behavior
+# ---------------------------------------------------------------------------
+echo
+echo "=== Safari & WebKit tweaks ==="
+run "defaults write com.apple.Safari WebKitPreferences.highlightsEnabled -bool false"
+run "defaults write com.apple.Safari ShowHighlightsInOverview -bool false"
+run "defaults write com.apple.Safari PreloadTopHit -bool false"
+run "defaults write com.apple.Safari NSUserNotificationAlertStyle -string 'none' || true"
 
-# Disable Safari 'Distilling' and 'Highlights' (AI summarization)
-defaults write com.apple.Safari WebKitPreferences.highlightsEnabled -bool false
-defaults write com.apple.Safari ShowHighlightsInOverview -bool false
+# ---------------------------------------------------------------------------
+# SECTION: Handoff / Universal Clipboard / Universal Control / Continuity
+# ---------------------------------------------------------------------------
+echo
+echo "=== Handoff / Universal Clipboard / Universal Control ==="
+run "defaults write com.apple.coreservices.useractivityd ClipboardSharingEnabled -bool false"
+run "defaults write com.apple.coreservices.useractivityd SyncUserActivity -bool false"
+run "defaults write com.apple.universalcontrol Disable -bool true"
 
-# Disable 'Preload Top Hit' (stops Safari from loading things before you click them)
-defaults write com.apple.Safari PreloadTopHit -bool false
+# ---------------------------------------------------------------------------
+# SECTION: iCloud / Cloud Daemons — EXTREMELY DESTRUCTIVE (commented out)
+# ---------------------------------------------------------------------------
+echo
+echo "=== iCloud / cloudd / bird (EXTREMELY DESTRUCTIVE) ==="
+# The following *will break iCloud*, Desktop & Documents sync, Photos, Keychain, etc.
+# They are intentionally commented out. UNCOMMENT to disable iCloud daemons if you want full removal.
+#
+# run_sudo "launchctl disable user/${UID_VAR}/com.apple.bird || true"
+# run_sudo "launchctl bootout user/${UID_VAR}/com.apple.bird 2>/dev/null || true"
+# run_sudo "launchctl disable user/${UID_VAR}/com.apple.cloudd || true"
+# run_sudo "launchctl bootout user/${UID_VAR}/com.apple.cloudd 2>/dev/null || true"
 
-# Show the ~/Library folder (stop hiding system files)
-chflags nohidden ~/Library
+# ---------------------------------------------------------------------------
+# SECTION: Other system daemons / experiment & suggestions (best-effort)
+# ---------------------------------------------------------------------------
+echo
+echo "=== Other system daemons and experiments (best-effort) ==="
+others=(com.apple.trustd com.apple.triald com.apple.remotemanagement com.apple.coreservicesd com.apple.spindump)
+for x in "${others[@]}"; do
+  echo "Attempting to disable $x (may be restricted by SIP/System policies)"
+  run_sudo "launchctl disable system/$x || true"
+  run_sudo "launchctl disable gui/$UID_VAR/$x || true"
+  run_sudo "launchctl bootout system/$x 2>/dev/null || true"
+  run_sudo "launchctl bootout gui/$UID_VAR/$x 2>/dev/null || true"
+done
 
-# Disable the delay when hovering over the 'Green' zoom button (Window Snapping)
-defaults write com.apple.WindowManager EnableStandardClickToShowDesktop -bool false
+# ---------------------------------------------------------------------------
+# SECTION: HOSTS-based network blocking (conservative)
+# ---------------------------------------------------------------------------
+echo
+echo "=== Hosts-based blocking (conservative telemetry list) ==="
+cat > /tmp/tahoe_blocklist.$$ <<'EOF'
+# Tahoe Telemetry Block
+0.0.0.0 metrics.apple.com
+0.0.0.0 api.smoot.apple.com
+0.0.0.0 ocsp.apple.com
+0.0.0.0 iadcs.apple.com
+EOF
 
-# Disable the "Are you sure you want to change this extension?" warning
-defaults write com.apple.finder FXEnableExtensionChangeWarning -bool false
+# Append only if not already present
+if ! grep -Fq "# Tahoe Telemetry Block" /etc/hosts; then
+  sudo sh -c "cat /tmp/tahoe_blocklist.$$ >> /etc/hosts"
+  echo "Appended Tahoe telemetry block to /etc/hosts"
+else
+  echo "Tahoe hosts block already present in /etc/hosts"
+fi
+rm -f /tmp/tahoe_blocklist.$$
 
-# Prevent .DS_Store file creation on Network Volumes
-defaults write com.apple.desktopservices DSDontWriteNetworkStores -bool true
+# ---------------------------------------------------------------------------
+# SECTION: PF anchor (kernel-level blocking) — resolves hostnames now to IPs
+# ---------------------------------------------------------------------------
+echo
+echo "=== PF anchor creation (table-based; resolves hostnames now) ==="
+PF_ANCHOR_NAME="com.tahoe.zero"
+PF_ANCHOR_FILE="/etc/pf.anchors/$PF_ANCHOR_NAME"
 
-# Prevent .DS_Store file creation on USB Volumes
-defaults write com.apple.desktopservices DSDontWriteUSBStores -bool true
+{
+  echo "table <tahoe> persist"
+  # Resolve current IPs for hostnames
+  for h in metrics.apple.com diagnostics.apple.com api.smoot.apple.com iadcs.apple.com ocsp.apple.com; do
+    if command -v dig >/dev/null 2>&1; then
+      addrs=$(dig +short "$h" | grep -Eo '([0-9]{1,3}\.){3}[0-9]{1,3}' || true)
+    elif command -v host >/dev/null 2>&1; then
+      addrs=$(host "$h" | awk '/has address/ {print $4}' || true)
+    else
+      addrs=""
+    fi
+    for ip in $addrs; do
+      echo "add <tahoe> $ip"
+    done
+  done
+  echo "block out quick proto { tcp udp } from any to <tahoe>"
+} | sudo tee "$PF_ANCHOR_FILE" >/dev/null
 
-# Show all file extensions (no more guessing if it's .js or .jsx)
-defaults write NSGlobalDomain AppleShowAllExtensions -bool true
+echo "PF anchor written to $PF_ANCHOR_FILE"
+# Load PF anchor now (aggressive). If you want to avoid changing packet filter state, comment out the next two lines.
+run_sudo "pfctl -a $PF_ANCHOR_NAME -f $PF_ANCHOR_FILE || true"
+run_sudo "pfctl -e || true"
 
-# Kill the 'Writing Tools' daemon (the floating AI text editor)
-launchctl disable gui/$(id -u)/com.apple.WritingToolsDelegateService
+# ---------------------------------------------------------------------------
+# FINAL: Restart UI and relevant services so preferences take effect
+# ---------------------------------------------------------------------------
+echo
+echo "=== Restarting UI subsystems and services ==="
+for app in "Finder" "Dock" "SystemUIServer" "WindowManager" "ControlCenter" "NotificationCenter"; do
+  run "killall $app >/dev/null 2>&1 || true"
+done
 
-# Kill the 'Visual Intelligence' daemon (the thing that looks at your screen)
-launchctl disable gui/$(id -u)/com.apple.visualintelligenced
+# Ensure SystemUIServer restart to apply screencapture location
+run "killall SystemUIServer >/dev/null 2>&1 || true"
 
-# Disable the Photo Analysis daemon (stops the background 'indexing' of your photos)
-launchctl disable gui/$(id -u)/com.apple.photoanalysisd
-
-# Disable Media Analysis (the thing that looks for 'objects' in your videos)
-launchctl disable gui/$(id -u)/com.apple.mediaanalysisd
-
-# Stop the "Shared with You" crawler (it scans your messages for links/media to show in other apps)
-launchctl disable gui/$(id -u)/com.apple.sociallayerd
-
-# Remove the delay when hovering over the Green Maximize button (Window Snapping menu)
-defaults write com.apple.controlcenter "NSWindowShowSnapBack" -bool false
-defaults write -g NSWindowSnapDelay -float 0
-
-# Remove the Dock's auto-hide/show delay entirely (makes it instant)
-defaults write com.apple.dock autohide-delay -float 0
-defaults write com.apple.dock autohide-time-modifier -float 0
-
-# Disable 'cloudd' (iCloud sync) - ONLY if you don't use iCloud Drive/Photos
-# launchctl disable user/$(id -u)/com.apple.cloudd
-
-# Disable 'triald' (Apple's background A/B testing and experimentation daemon)
-launchctl disable gui/$(id -u)/com.apple.triald
-launchctl disable system/com.apple.triald
-
-# Disable the "Tips" notification daemon
-launchctl disable gui/$(id -u)/com.apple.tipsd
-
-# Force the Menu Bar to be opaque (removes the transparency lag)
-defaults write com.apple.UniversalAccess "reduceTransparency" -bool true
-
-# Disable the 'Desktop Tinting' where windows take on the color of your wallpaper
-defaults write -g AppleReduceDesktopTinting -bool true
-
-# Disable the 'Stage Manager' window strip (if you didn't kill it already)
-defaults write com.apple.WindowManager StandardHideWidgets -bool true
-
-
-echo "--- RESTARTING THE CORE ---"
-# This will make your screen flash black for a second—that's normal.
-killall Finder
-killall Dock
-killall SystemUIServer
-killall WindowManager
-
-echo "--- COMPLETE: Your Mac should now behave like a computer, not a tablet. ---"
+echo
+echo "Aggressive cleanup complete."
+echo "Strongly recommended: reboot to ensure disabled agents do not respawn."
+echo "BACKUPS (hosts & some domain plists) are in: $BACKUP_DIR (permissions 700)"
