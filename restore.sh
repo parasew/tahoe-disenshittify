@@ -112,6 +112,8 @@ defaults write NSGlobalDomain InitialKeyRepeat -int 10
 # launchctl disable user/$(id -u)/com.apple.TextInputMenuAgent
 # launchctl disable user/$(id -u)/com.apple.TextInputSwitcher
 
+echo "--- PHASE 11: Even more things ---"
+
 # Disable Remote Management/Apple Feedback (the "Submit to Apple" prompts)
 defaults write com.apple.appleseed.FeedbackAssistant "Autogather" -bool false
 
@@ -145,15 +147,57 @@ defaults write com.apple.WindowManager EnableStandardClickToShowDesktop -bool fa
 # Disable the "Are you sure you want to change this extension?" warning
 defaults write com.apple.finder FXEnableExtensionChangeWarning -bool false
 
-# Avoid creating .DS_Store files on network or USB volumes
+# Prevent .DS_Store file creation on Network Volumes
 defaults write com.apple.desktopservices DSDontWriteNetworkStores -bool true
+
+# Prevent .DS_Store file creation on USB Volumes
 defaults write com.apple.desktopservices DSDontWriteUSBStores -bool true
+
+# Show all file extensions (no more guessing if it's .js or .jsx)
+defaults write NSGlobalDomain AppleShowAllExtensions -bool true
 
 # Kill the 'Writing Tools' daemon (the floating AI text editor)
 launchctl disable gui/$(id -u)/com.apple.WritingToolsDelegateService
 
 # Kill the 'Visual Intelligence' daemon (the thing that looks at your screen)
 launchctl disable gui/$(id -u)/com.apple.visualintelligenced
+
+# Disable the Photo Analysis daemon (stops the background 'indexing' of your photos)
+launchctl disable gui/$(id -u)/com.apple.photoanalysisd
+
+# Disable Media Analysis (the thing that looks for 'objects' in your videos)
+launchctl disable gui/$(id -u)/com.apple.mediaanalysisd
+
+# Stop the "Shared with You" crawler (it scans your messages for links/media to show in other apps)
+launchctl disable gui/$(id -u)/com.apple.sociallayerd
+
+# Remove the delay when hovering over the Green Maximize button (Window Snapping menu)
+defaults write com.apple.controlcenter "NSWindowShowSnapBack" -bool false
+defaults write -g NSWindowSnapDelay -float 0
+
+# Remove the Dock's auto-hide/show delay entirely (makes it instant)
+defaults write com.apple.dock autohide-delay -float 0
+defaults write com.apple.dock autohide-time-modifier -float 0
+
+# Disable 'cloudd' (iCloud sync) - ONLY if you don't use iCloud Drive/Photos
+# launchctl disable user/$(id -u)/com.apple.cloudd
+
+# Disable 'triald' (Apple's background A/B testing and experimentation daemon)
+launchctl disable gui/$(id -u)/com.apple.triald
+launchctl disable system/com.apple.triald
+
+# Disable the "Tips" notification daemon
+launchctl disable gui/$(id -u)/com.apple.tipsd
+
+# Force the Menu Bar to be opaque (removes the transparency lag)
+defaults write com.apple.UniversalAccess "reduceTransparency" -bool true
+
+# Disable the 'Desktop Tinting' where windows take on the color of your wallpaper
+defaults write -g AppleReduceDesktopTinting -bool true
+
+# Disable the 'Stage Manager' window strip (if you didn't kill it already)
+defaults write com.apple.WindowManager StandardHideWidgets -bool true
+
 
 echo "--- RESTARTING THE CORE ---"
 # This will make your screen flash black for a second—that's normal.
