@@ -1,13 +1,13 @@
 #!/bin/bash
 #
-# restore.sh — "Tahoe Zero" Maximally Aggressive Cleanup for macOS 16 (Tahoe)
+# restore.sh — "Tahoe Zero" Aggressive Cleanup for macOS 16 (Tahoe)
 #
 # VERY IMPORTANT:
 # - This script is intentionally destructive. It disables MANY macOS features,
 #   background daemons, analytics, indexing, and continuity services.
 # - Expect: iCloud/Desktop & Documents sync broken, Spotlight search degraded,
 #   App Store/iCloud/Push/Continuity features partially or fully disabled.
-# - Run this ONLY if you understand the consequences. No dry-run mode here by user request.
+# - Run this ONLY if you understand the consequences!
 #
 # Usage:
 #   sudo ./restore.sh
